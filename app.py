@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from typing import Dict, Any, List
 from functools import wraps
 
-from flask import Flask, render_template, request, jsonify, abort, session, redirect, send_file, url_for
+from flask import Flask, current_app, render_template, request, jsonify, abort, session, redirect, send_file, url_for
 from flask_cors import CORS
 from flask_login import LoginManager, current_user, login_required, login_user
 from werkzeug.utils import secure_filename
@@ -129,6 +129,7 @@ def create_app() -> Flask:
     app.config['SQLALCHEMY_DATABASE_URI'] = config.SQLALCHEMY_DATABASE_URI
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = config.SQLALCHEMY_TRACK_MODIFICATIONS
     app.config['DEBUG'] = config.DEBUG
+    app.config['RESEARCH_OWNER_EMAIL'] = config.RESEARCH_OWNER_EMAIL
     app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
     app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB max file size
     
@@ -604,12 +605,10 @@ def custom_report(token):
 
 
 
-LEADERBOARD_ADMIN_EMAIL = 'havlik.simon@post.cz'
-
-
 def _leaderboard_owner_session() -> bool:
-    return bool(current_user.is_authenticated and current_user.is_active and
-                (current_user.email or '').strip().lower() == LEADERBOARD_ADMIN_EMAIL)
+    owner = current_app.config['RESEARCH_OWNER_EMAIL']
+    return bool(owner and current_user.is_authenticated and current_user.is_active and
+                (current_user.email or '').strip().casefold() == owner)
 
 
 def _leaderboard_admin_ok() -> bool:
@@ -717,7 +716,7 @@ def leaderboard_view():
                    'benchmark': [v for _, v in benchmark]}
     response = app.make_response(render_template(
         'leaderboard.html', board=board, cohorts=RETURN_WINDOWS, gallery=CHARTS, focus=focus,
-        featured=FEATURED, can_read_studio=_leaderboard_owner_session(),
+        featured=FEATURED, can_read_workspace=_leaderboard_admin_ok(),
         studies=studies, study=study, requested_study=requested_study, performance=performance, peer=peer,
     ))
     response.cache_control.private = True
@@ -853,6 +852,7 @@ def leaderboard_studio_verify():
     response = app.make_response(render_template('leaderboard_studio_verify.html', error=error))
     response.cache_control.private = True
     response.cache_control.no_store = True
+    response.headers['X-Robots-Tag'] = 'noindex, noarchive'
     return response
 
 
@@ -1141,8 +1141,7 @@ def leaderboard_admin():
             'holdings': row.get('holdings'), 'coverage': row.get('coverage'),
             'score': row.get('score'),
         })
-    return render_template('leaderboard_admin.html', board=board, funds=funds,
-                           admin_email=LEADERBOARD_ADMIN_EMAIL)
+    return render_template('leaderboard_admin.html', board=board, funds=funds)
 
 
 @app.route('/reports')

@@ -65,6 +65,7 @@ class Config:
     
     # Admin Configuration
     ADMIN_EMAIL: str = ""  # For registration approval notifications
+    RESEARCH_OWNER_EMAIL: str = ""
     BASE_URL: str = "http://localhost:5000"  # For email links
     
     # Guest Session
@@ -161,6 +162,7 @@ def load_config() -> Config:
         SMTP_USE_SSL=os.getenv('SMTP_USE_SSL', 'False').lower() == 'true',
         # Admin settings
         ADMIN_EMAIL=os.getenv('ADMIN_EMAIL', ''),
+        RESEARCH_OWNER_EMAIL=os.getenv('RESEARCH_OWNER_EMAIL', '').strip().casefold(),
         BASE_URL=os.getenv('BASE_URL', 'http://localhost:5000'),
         # Guest settings
         GUEST_SESSION_TIMEOUT=int(os.getenv('GUEST_SESSION_TIMEOUT', '3600')),

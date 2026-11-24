@@ -72,7 +72,7 @@
         <p class="research-deck">SEC Form 13F holdings, returns and risk</p>
       </div>
       <nav class="research-actions" aria-label="Leaderboard actions">
-        {% if can_read_studio %}<a class="research-button" href="{{ url_for('leaderboard_studio') }}">LinkedIn studio</a>{% endif %}
+        {% if can_read_workspace %}<a class="research-button" href="{{ url_for('leaderboard_studio') }}">Research workspace</a>{% endif %}
         <a class="nav-cta" href="{{ url_for('leaderboard_styles') }}">Sector &amp; industry analysis <span class="arr" aria-hidden="true">&rarr;</span></a>
         <a class="research-button" href="{{ url_for('leaderboard_csv', period=board.cohort) }}">Download CSV</a>
       </nav>
@@ -187,7 +187,7 @@
             </tbody>
           </table>
           <p><a class="research-link" href="{{ url_for('leaderboard_holdings', slug=focus.slug) }}">Open filing history</a>
-          {% if can_read_studio %} · <a class="research-link" href="{{ url_for('leaderboard_studio', manager=focus.slug) }}">Open LinkedIn drafts</a>{% endif %}</p>
+          {% if can_read_workspace %} · <a class="research-link" href="{{ url_for('leaderboard_studio', manager=focus.slug) }}">Workspace drafts</a>{% endif %}</p>
         </div>
         <div>
           <h3>Monte Carlo · $100 starting value</h3>
