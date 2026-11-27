@@ -53,6 +53,16 @@ from config import config
 logger = logging.getLogger(__name__)
 
 
+def _reasoning_effort(base_url: str) -> str:
+    """Each provider spells 'no thinking' differently; DeepSeek defaults to high."""
+    host = urlsplit(base_url or "").hostname
+    if host == "opencode.ai":
+        return "off"
+    if host == "api.deepseek.com":
+        return "none"
+    return "low"
+
+
 class AnalysisType(Enum):
     """Types of AI-generated analysis."""
     PORTFOLIO_SUMMARY = "portfolio_summary"
@@ -198,7 +208,7 @@ class LLMClient:
                 messages=messages,
                 temperature=temperature or self.temperature,
                 **({"max_tokens": max_tokens or self.max_tokens} if (max_tokens or self.max_tokens) else {}),
-                extra_body={"reasoning_effort": "off" if urlsplit(self.base_url).hostname == "opencode.ai" else "low"},
+                extra_body={"reasoning_effort": _reasoning_effort(self.base_url)},
             )
             
             return response.choices[0].message.content
@@ -215,7 +225,7 @@ class LLMClient:
             messages=messages,
             temperature=temperature,
             **({"max_tokens": max_tokens or self.max_tokens} if (max_tokens or self.max_tokens) else {}),
-            extra_body={"reasoning_effort": "off" if urlsplit(self.base_url).hostname == "opencode.ai" else "low"},
+            extra_body={"reasoning_effort": _reasoning_effort(self.base_url)},
         )
         return response.choices[0].message.content
 
