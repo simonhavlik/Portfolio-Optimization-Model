@@ -39,8 +39,11 @@ References:
 - OpenAI API: https://platform.openai.com/
 """
 
+import contextlib
+import contextvars
 import json
 import logging
+import os
 from urllib.parse import urlsplit
 from uuid import uuid4
 from typing import Dict, List, Optional, Any, Union
@@ -61,6 +64,53 @@ def _reasoning_effort(base_url: str) -> str:
     if host == "api.deepseek.com":
         return "none"
     return "low"
+
+
+def _fast_extra_body(base_url: str) -> dict:
+    body = {"reasoning_effort": _reasoning_effort(base_url)}
+    if urlsplit(base_url or "").hostname == "api.literouter.com":
+        # LiteRouter's free DeepSeek ignores reasoning_effort; only the template switch works.
+        body["chat_template_kwargs"] = {"thinking": False, "enable_thinking": False}
+    return body
+
+
+# Background work (no one waiting on it, e.g. the weekly overnight refresh) can go to a
+# slow, free provider configured only through the environment:
+#   LLM_BACKGROUND_BASE_URL, LLM_BACKGROUND_API_KEY, LLM_BACKGROUND_MODEL,
+#   LLM_BACKGROUND_REASONING_EFFORT (default xhigh), LLM_BACKGROUND_THINKING_TOKENS (12000),
+#   LLM_BACKGROUND_TIMEOUT (seconds, 1800).
+# If it is unset or fails, the call uses the normal (fast) provider.
+_BACKGROUND = contextvars.ContextVar("llm_background_work", default=False)
+
+
+@contextlib.contextmanager
+def background_work():
+    """Route LLM calls made inside this block to the background provider."""
+    token = _BACKGROUND.set(True)
+    try:
+        yield
+    finally:
+        _BACKGROUND.reset(token)
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
+def _background_credential() -> Optional[dict]:
+    key, base, model = (os.environ.get(n, "").strip() for n in (
+        "LLM_BACKGROUND_API_KEY", "LLM_BACKGROUND_BASE_URL", "LLM_BACKGROUND_MODEL"))
+    if not (key and base.startswith("https://") and model):
+        return None
+    return {
+        "api_key": key, "base_url": base.rstrip("/"), "model": model,
+        "effort": os.environ.get("LLM_BACKGROUND_REASONING_EFFORT", "xhigh").strip() or "xhigh",
+        "thinking_tokens": _env_int("LLM_BACKGROUND_THINKING_TOKENS", 12000),
+        "timeout": _env_int("LLM_BACKGROUND_TIMEOUT", 1800),
+    }
 
 
 class AnalysisType(Enum):
@@ -203,15 +253,7 @@ class LLMClient:
                 messages.append({"role": "system", "content": system_prompt})
             messages.append({"role": "user", "content": prompt})
             
-            response = self._active_client().chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=temperature or self.temperature,
-                **({"max_tokens": max_tokens or self.max_tokens} if (max_tokens or self.max_tokens) else {}),
-                extra_body={"reasoning_effort": _reasoning_effort(self.base_url)},
-            )
-            
-            return response.choices[0].message.content
+            return self._create(messages, temperature or self.temperature, max_tokens or self.max_tokens)
             
         except Exception as e:
             logger.error("LLM API error: %s", type(e).__name__)
@@ -220,12 +262,43 @@ class LLMClient:
     def chat(self, messages: list, temperature: float = 0.2,
              max_tokens: Optional[int] = None, model: Optional[str] = None) -> str:
         """Send a raw message list (needed for image inputs)."""
-        response = self._active_client().chat.completions.create(
+        return self._create(messages, temperature, max_tokens or self.max_tokens, model=model)
+
+    def _create(self, messages: list, temperature: float, max_tokens: Optional[int],
+                model: Optional[str] = None) -> str:
+        """One completion: the background provider inside background_work(), else the fast one."""
+        has_images = any(isinstance(m.get("content"), list) for m in messages)
+        if _BACKGROUND.get() and not self._explicit_key and not has_images:
+            cred = _background_credential()
+            if cred:
+                try:
+                    slow = openai.OpenAI(api_key=cred["api_key"], base_url=cred["base_url"],
+                                         timeout=cred["timeout"], max_retries=0)
+                    thinking = cred["effort"] not in ("none", "off")
+                    response = slow.chat.completions.create(
+                        model=cred["model"],
+                        messages=messages,
+                        # Greedy decoding makes thinking models loop.
+                        temperature=max(temperature or 0, 0.6) if thinking else temperature,
+                        max_tokens=(max_tokens or 2000) + (cred["thinking_tokens"] if thinking else 0),
+                        extra_body={"reasoning_effort": cred["effort"],
+                                    "chat_template_kwargs": {"enable_thinking": thinking,
+                                                             "reasoning_effort": cred["effort"]}},
+                    )
+                    text = response.choices[0].message.content
+                    if text:
+                        return text
+                    logger.warning("Background LLM returned no text; using the fast provider")
+                except Exception as e:  # noqa: BLE001 - any failure falls back
+                    logger.warning("Background LLM failed (%s); using the fast provider", type(e).__name__)
+
+        client = self._active_client()
+        response = client.chat.completions.create(
             model=model or self.model,
             messages=messages,
             temperature=temperature,
-            **({"max_tokens": max_tokens or self.max_tokens} if (max_tokens or self.max_tokens) else {}),
-            extra_body={"reasoning_effort": _reasoning_effort(self.base_url)},
+            **({"max_tokens": max_tokens} if max_tokens else {}),
+            extra_body=_fast_extra_body(self.base_url),
         )
         return response.choices[0].message.content
 

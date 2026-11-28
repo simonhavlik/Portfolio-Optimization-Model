@@ -19,8 +19,24 @@ def _requires_database() -> bool:
     return os.environ.get("LLM_REQUIRE_DATABASE", default) == "1"
 
 
+def _env_fast_credential() -> Optional[dict]:
+    """LLM_FAST_* environment override (all three set), or None."""
+    key, base, model = (os.environ.get(n, "").strip() for n in (
+        "LLM_FAST_API_KEY", "LLM_FAST_BASE_URL", "LLM_FAST_MODEL"))
+    if key and base.startswith("https://") and model:
+        return {"api_key": key, "base_url": base.rstrip("/"), "model": model}
+    return None
+
+
 def get_credential(provider: str = "deepseek") -> dict:
-    """Return the active database credential, with opt-in development fallback."""
+    """Return the active credential.
+
+    LLM_FAST_API_KEY / LLM_FAST_BASE_URL / LLM_FAST_MODEL, when all set, win over the
+    database row; clear them to hand control back to the database.
+    """
+    override = _env_fast_credential()
+    if override is not None:
+        return override
     require_database = _requires_database()
     try:
         from flask import has_app_context

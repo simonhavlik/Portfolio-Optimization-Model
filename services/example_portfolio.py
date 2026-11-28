@@ -292,8 +292,10 @@ class ExamplePortfolioService:
         app = self._app
 
         def worker():
+            from services.ai_insights import background_work
             try:
-                with app.app_context():
+                # Nobody waits on the overnight refresh: its LLM calls use the slow, free provider.
+                with app.app_context(), background_work():
                     logger.info("Weekly example portfolio refresh started")
                     self._cached_data = self._compute_analysis()
                     self._last_computed = datetime.utcnow()
